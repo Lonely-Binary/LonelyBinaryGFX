@@ -415,8 +415,41 @@ void LB_Canvas::fillTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
 
 /* ─────────────────────────────── images ──────────────────────────────── */
 
+/* Ordered dithering, for black-and-white e-paper (canvas.yaml: "On e-paper a
+ * photo will be dithered"). Before this, a photo was only nearest-matched, and
+ * on two inks that is a hard threshold: every mid-tone collapses into solid
+ * black or solid white and the picture is gone.
+ *
+ * Ordered (Bayer), not error diffusion, because it looks at nothing but the
+ * pixel's own position. drawJpg() decodes in 8x8 or 16x16 blocks, one call per
+ * block; error diffusion would have to carry its error across block edges and
+ * would show a seam at every one of them. This does not.
+ *
+ * The threshold follows the CANVAS coordinate, so the pattern stays put when
+ * the same image is drawn twice, and adjacent images tile without a seam.
+ *
+ * Only PAL1. VGA's PAL4 has 16 real colours and a nearest-match looks right
+ * there; PAL2 (colour e-paper) wants a colour-aware version, not this. */
+static const uint8_t kBayer4[4][4] = {
+    {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
 void LB_Canvas::drawRGB565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)
 {
+  if (_panel.format() == LB_FMT_PAL1)
+  {
+    for (int16_t j = 0; j < h; j++)
+      for (int16_t i = 0; i < w; i++)
+      {
+        const uint16_t c = data[(size_t)j * w + i];
+        const uint16_t r = (c >> 8) & 0xF8, g = (c >> 3) & 0xFC, b = (c << 3) & 0xF8;
+        const uint16_t luma = (r * 77 + g * 150 + b * 29) >> 8;  /* 0..255, BT.601 */
+        const int16_t px = (int16_t)(x + i), py = (int16_t)(y + j);
+        const uint16_t t = kBayer4[py & 3][px & 3] * 16 + 8;     /* 8..248 */
+        drawPixel(px, py, luma > t ? LB_WHITE : LB_BLACK);
+      }
+    return;
+  }
+
   /* No span fast path here: every pixel can be a different colour, so this is
    * genuinely per-pixel work whatever we do. On a paletted panel each pixel
    * also costs a nearest-match, which is why a photo on 16-colour VGA or on
