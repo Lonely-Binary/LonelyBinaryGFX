@@ -102,8 +102,9 @@ public:
 
   /* ── images ──────────────────────────────────────────────────────────── */
 
-  /* Raw pixels, quantised like any other colour. On e-paper a photo comes out
-   * dithered to two or four inks - the honest result, not a failure. */
+  /* Raw pixels, quantised like any other colour. On black-and-white e-paper a
+   * photo is dithered (4x4 ordered) to the two inks - the honest result, not a
+   * failure. Colour e-paper is nearest-matched for now. */
   void drawRGB565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data);
 
   /* Baseline JPEG only. TJpgDec is vendored - the same decoder LovyanGFX uses,
