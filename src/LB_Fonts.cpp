@@ -9,11 +9,13 @@
  *   this list of conditions are retained. See THIRD_PARTY.md.
  *
  * A font nobody calls setFont() with costs zero flash - the linker drops it -
- * so this catalogue can grow without every sketch paying for it.
+ * so this catalogue can grow without every sketch paying for it. That includes
+ * the CJK chains at the bottom: they point at the efont glyph sets, and the
+ * glyphs are linked only if a sketch names one of the chains.
  */
 #include "LB_Font.h"
 
-/* spleen5x8.bdf - Spleen 5x8, ASCII 32..126, 760 bytes */
+/* spleen-5x8.bdf - Spleen 5x8, ASCII 32..126, 760 bytes */
 static const uint8_t LB_Font5x8_data[760] = {
   0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x20,0x20,0x20,0x20,0x20,0x00,0x20,0x00,
   0x50,0x50,0x50,0x00,0x00,0x00,0x00,0x00,0x00,0x50,0xF8,0x50,0x50,0xF8,0x50,0x00,
@@ -64,9 +66,9 @@ static const uint8_t LB_Font5x8_data[760] = {
   0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0xC0,0x20,0x20,0x30,0x30,0x20,0x20,0xC0,
   0x00,0x00,0x00,0x48,0xB0,0x00,0x00,0x00,
 };
-const LB_Font LB_Font5x8 = { 5, 8, 1, 32, 126, LB_Font5x8_data };
+const LB_Font LB_Font5x8 = { 5, 8, 1, 32, 126, LB_Font5x8_data, 7, 0, nullptr, nullptr };
 
-/* spleen8x16.bdf - Spleen 8x16, ASCII 32..126, 1520 bytes */
+/* spleen-8x16.bdf - Spleen 8x16, ASCII 32..126, 1520 bytes */
 static const uint8_t LB_Font8x16_data[1520] = {
   0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
   0x00,0x00,0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x00,0x18,0x18,0x00,0x00,0x00,0x00,
@@ -164,4 +166,10 @@ static const uint8_t LB_Font8x16_data[1520] = {
   0x00,0x70,0x18,0x18,0x18,0x18,0x0E,0x0E,0x18,0x18,0x18,0x18,0x70,0x00,0x00,0x00,
   0x00,0x00,0x00,0x00,0x00,0x00,0x32,0x7E,0x4C,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
 };
-const LB_Font LB_Font8x16 = { 8, 16, 1, 32, 126, LB_Font8x16_data };
+const LB_Font LB_Font8x16 = { 8, 16, 1, 32, 126, LB_Font8x16_data, 12, 0, nullptr, nullptr };
+
+/* CJK chains (see LB_Font.h). 20 bytes each; the glyphs they point at
+ * are linked only when a sketch uses the chain. */
+const LB_Font LB_Font8x16_CJ = { 8, 16, 1, 32, 126, LB_Font8x16_data, 12, 0, nullptr, &LB_FontCJ16 };  /* Latin, then Chinese and Japanese */
+const LB_Font LB_Font8x16_KR = { 8, 16, 1, 32, 126, LB_Font8x16_data, 12, 0, nullptr, &LB_FontKR16 };  /* Latin, then Korean */
+const LB_Font LB_Font8x16_CJK = { 8, 16, 1, 32, 126, LB_Font8x16_data, 12, 0, nullptr, &LB_FontCJK16 };  /* Latin, then Chinese and Japanese, then Korean */

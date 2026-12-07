@@ -42,13 +42,100 @@ files by `tools/gen_fonts.py`; the glyph data is unmodified.
 
 Source: <https://github.com/fcambus/spleen>
 
-## Planned: efont — CJK
+## efont — CJK, `src/LB_FontCJ16.cpp`, `src/LB_FontKR16.cpp`
 
-When Chinese ships, the glyphs will come from efont (The Electronic Font Open
-Laboratory), **BSD 3-Clause**.
+16×16 Chinese, Japanese and Korean glyphs from **efont-unicode-bdf 0.4.2**
+(`f16.bdf`), by /efont/ The Electronic Font Open Laboratory. BSD 3-Clause.
+Converted by `tools/gen_fonts.py --efont`; the glyph bitmaps are unmodified, and
+only the subset listed in each generated file's header is included (CJK Unified
+Ideographs, kana, CJK and fullwidth punctuation; Hangul syllables and jamo).
 
-That choice is deliberate. The other obvious CJK bitmap fonts — GNU Unifont and
-WenQuanYi — are GPL with a font-embedding exception, and that exception is
-written about embedding a font in a *document*. Whether firmware counts as a
-document is a grey area, and not one worth entering when a BSD-licensed font of
-equal quality exists.
+> (c) Copyright 2000-2001 /efont/ The Electronic Font Open Laboratory.
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions
+> are met:
+>
+> 1. Redistributions of source code must retain the above copyright
+>    notice, this list of conditions and the following disclaimer.
+> 2. Redistributions in binary form must reproduce the above copyright
+>    notice, this list of conditions and the following disclaimer in the
+>    documentation and/or other materials provided with the distribution.
+> 3. Neither the name of the team nor the names of its contributors
+>    may be used to endorse or promote products derived from this font
+>    without specific prior written permission.
+>
+> THIS FONT IS PROVIDED BY THE TEAM AND CONTRIBUTORS \`\`AS IS'' AND
+> ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+> IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+> PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE TEAM OR CONTRIBUTORS BE
+> LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+> CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+> SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+> BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+> WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+> OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS FONT, EVEN
+> IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Source: <http://openlab.ring.gr.jp/efont/unicode/>
+
+**Product documentation obligation.** Clause 2 applies to firmware: a product
+whose firmware links one of the CJK fonts (`LB_Font8x16_CJ`, `_KR`, `_CJK`,
+`LB_FontCJ16`, `LB_FontKR16`) must reproduce the notice above, and the two
+below, in its documentation or other materials. A sketch that does not use a
+CJK font links none of this.
+
+efont merged its 16-pixel set from older bitmap fonts (`taipei16`, `gb16fs`,
+`dotum16`, `jiskan16`, `shinonome16` and others). Per efont's README all of them
+are public domain except two, whose notices travel with the glyphs:
+
+*`gb16fs` (simplified Chinese), from GNU intlfonts:*
+
+> Copyright (C) 1988  The Institute of Software, Academia Sinica.
+>
+> Correspondence Address:  P.O.Box 8718, Beijing, China 100080.
+>
+> Permission to use, copy, modify, and distribute this software and
+> its documentation for any purpose and without fee is hereby granted,
+> provided that the above copyright notices appear in all copies and
+> that both those copyright notices and this permission notice appear
+> in supporting documentation, and that the name of "the Institute of
+> Software, Academia Sinica" not be used in advertising or publicity
+> pertaining to distribution of the software without specific, written
+> prior permission.  The Institute of Software, Academia Sinica,
+> makes no representations about the suitability of this software
+> for any purpose.  It is provided "as is" without express or
+> implied warranty.
+>
+> THE INSTITUTE OF SOFTWARE, ACADEMIA SINICA, DISCLAIMS ALL WARRANTIES
+> WITH REGARD TO THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF
+> MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL THE INSTITUTE OF
+> SOFTWARE, ACADEMIA SINICA, BE LIABLE FOR ANY SPECIAL, INDIRECT OR
+> CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+> LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+> NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION
+> WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+*`dotum16` (Hangul), from Baekmuk:*
+
+> (c) Copyright 1986-2000, Hwan Design Inc.
+>
+> You are hereby granted permission under all Hwan Design propriety rights
+> to use, copy, modify, sublicense, sell, and redistribute the 4 Baekmuk
+> truetype outline fonts for any purpose and without restriction;
+> provided, that this notice is left intact on all copies of such fonts
+> and that Hwan Design Int.'s trademark is acknowledged as shown below
+> on all copies of the 4 Baekmuk truetype fonts.
+>
+> BAEKMUK BATANG is a registered trademark of Hwan Design Inc.
+> BAEKMUK GULIM is a registered trademark of Hwan Design Inc.
+> BAEKMUK DOTUM is a registered trademark of Hwan Design Inc.
+> BAEKMUK HEADLINE is a registered trademark of Hwan Design Inc.
+
+### Why efont and not Unifont or WenQuanYi
+
+The other obvious CJK bitmap fonts — GNU Unifont and WenQuanYi — are GPL with a
+font-embedding exception, and that exception is written about embedding a font
+in a *document*. Whether firmware counts as a document is a grey area, and not
+one worth entering when a BSD-licensed font of equal quality exists.

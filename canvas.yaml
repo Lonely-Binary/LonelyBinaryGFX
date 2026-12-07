@@ -166,6 +166,54 @@ decisions:
       Until then, LonelyBinaryDisplay's llms.txt rule 10 ("do not mix the two
       language APIs") stays true and stays necessary.
 
+  - id: D9                                        # amends D5; additive, no version bump
+    date: 2026-12-07
+    what: >
+      CJK ships as 16x16 efont glyph sets behind the 8x16 Latin font, through a
+      fallback chain on LB_Font. The font FORMAT stays our own, not U8g2's.
+    detail: >
+      Why now: Wi-Fi and Bluetooth scans show real names, and many are Chinese
+      (e.g. a network called 办公室). They drew as boxes. D5 always meant this to
+      be additive, and it is: no signature changed, LB_Font only grew fields
+      whose zero value means "as before", and a sketch that never names a CJK
+      font links none of it (measured: +316 to +388 bytes of code, 0 of font).
+
+      Shape of it:
+        LB_Font::fallback   the next font to try for a codepoint this one lacks.
+                            drawString/textWidth/fontHeight walk the chain;
+                            ASCII still costs one range check per glyph.
+        LB_Font::ascent     every glyph in a chain sits on one baseline, and the
+                            line is max ascent + max descent of the chain. For a
+                            single font that is its height, i.e. unchanged.
+        sparse fonts        sorted uint16 codepoint list + binary search.
+                            efont's 16px set has 17,128 of the 20,992 ideographs
+                            and 2,350 of 11,172 Hangul syllables, so a dense
+                            table would be mostly blanks (Hangul: 357 KB dense,
+                            83 KB sparse).
+
+      Per-script opt-in, because flash is the only real cost (RAM is zero):
+        LB_Font8x16_CJ    Chinese + Japanese     +594 KB
+        LB_Font8x16_KR    Korean                  +83 KB
+        LB_Font8x16_CJK   all three              +677 KB
+      Coverage was checked against the standard sets rather than assumed: all
+      of GB2312, Big5 and JIS X 0208 hanzi/kanji, and all of KS X 1001 Hangul.
+
+      One size (16px), not D5's "two or three": 16 is the size that pairs with
+      the default 8x16 font, and setTextSize() covers bigger. More sizes can
+      follow the same way.
+
+      Not the U8g2 format, contrary to D5: U8g2 glyphs are run-length encoded,
+      which is smaller but makes the decoder in drawString - the code that runs
+      for every character - several times more complex and slower, and the
+      flash saving does not matter on the boards this is for. Our format stays
+      "one bit per pixel, a byte per 8 columns"; the sparse index is the only
+      addition. Revisit if a 4 MB board ever needs CJK.
+
+      Licence: efont is BSD 3-Clause, and clause 2 means a product whose
+      firmware links a CJK font must reproduce efont's notice in its
+      documentation. THIRD_PARTY.md carries it, together with the notices of
+      the two non-public-domain fonts efont was built from.
+
 # ═════════════════════════════════════════════════════════════════════════════
 # 1. WHAT THIS IS, AND WHAT IT IS NOT
 # ═════════════════════════════════════════════════════════════════════════════
@@ -412,10 +460,11 @@ operations:
     py: set_font
     args: [font]
     note: >
-      Bitmap fonts only in v1, in the U8g2 font format (see D5). Chinese comes
-      from efont, which is BSD-3 licensed; a two-or-three-size subset ships
-      inside LB_GFX. Unreferenced fonts cost zero flash, so the catalogue can
-      grow without every sketch paying for it.
+      Bitmap fonts only in v1 (D5, D9). LB_Font5x8 and LB_Font8x16 are ASCII.
+      For CJK use LB_Font8x16_CJ (Chinese + Japanese), LB_Font8x16_KR (Korean)
+      or LB_Font8x16_CJK (all three): the 8x16 font with a 16x16 efont set
+      behind it as a fallback. Unreferenced fonts cost zero flash, so the
+      catalogue can grow without every sketch paying for it.
 
   - cpp: setTextColor
     py: set_text_color
@@ -434,15 +483,18 @@ operations:
     args: [string, x, y]
     returns: int (x advanced to)
     note: >
-      UTF-8 in, always. An ASCII-only font renders unknown codepoints as a
-      placeholder box rather than as mojibake, so adding a CJK font later is not
-      a breaking change.
+      UTF-8 in, always. Each character is drawn from the first font in the
+      chain that has it, all on one baseline (D9). A codepoint no font in the
+      chain has renders as a placeholder box rather than as mojibake.
 
   - cpp: textWidth
     py: text_width
     args: [string]
     returns: int
-    note: For centring. Never nudge an x coordinate by eye.
+    note: >
+      For centring. Never nudge an x coordinate by eye. Measures per character,
+      so a mixed string is right: 8 per ASCII and 16 per CJK character in the
+      8x16 chains, times the text size.
 
   - cpp: fontHeight
     py: font_height

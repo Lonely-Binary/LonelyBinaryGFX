@@ -482,18 +482,80 @@ void LB_Canvas::setTextColor(lb_color_t fg, lb_color_t bg)
 }
 void LB_Canvas::setTextSize(uint8_t scale) { _textSize = scale ? scale : 1; }
 
+/*
+ * Font chains (LB_Font.h). A font may name a fallback - the next font to try
+ * for a codepoint it lacks - which is how ASCII stays in the 8x16 Latin font
+ * while CJK comes from a 16x16 set. The walk is capped so a chain that loops
+ * back on itself cannot hang the sketch.
+ */
+static const uint8_t LB_FONT_CHAIN_MAX = 8;
+
+static inline uint8_t font_ascent(const LB_Font *f)
+{
+  return f->ascent ? f->ascent : f->height;
+}
+
+/* The glyph for cp in this one font, or nullptr. Dense fonts index directly;
+ * sparse ones (the CJK sets) binary-search their sorted codepoint list. The
+ * range check comes first, so ASCII in a chain costs what it always did. */
+static const uint8_t *font_glyph(const LB_Font *f, uint32_t cp)
+{
+  if (cp < f->first || cp > f->last) return nullptr;
+  const size_t glyphBytes = (size_t)f->height * f->bytesPerRow;
+  if (!f->codes) return f->data + (size_t)(cp - f->first) * glyphBytes;
+  uint16_t lo = 0, hi = f->count;
+  while (lo < hi)
+  {
+    const uint16_t mid = (uint16_t)((lo + hi) >> 1);
+    const uint16_t c = f->codes[mid];
+    if (c == cp) return f->data + (size_t)mid * glyphBytes;
+    if (c < cp) lo = (uint16_t)(mid + 1);
+    else        hi = mid;
+  }
+  return nullptr;
+}
+
+/* First font in the chain that has cp; sets *g to its glyph. nullptr if none. */
+static const LB_Font *chain_find(const LB_Font *f, uint32_t cp, const uint8_t **g)
+{
+  for (uint8_t i = 0; f && i < LB_FONT_CHAIN_MAX; f = f->fallback, i++)
+    if ((*g = font_glyph(f, cp)) != nullptr) return f;
+  *g = nullptr;
+  return nullptr;
+}
+
+/* One line holds every font in the chain: the tallest ascent above the
+ * baseline plus the deepest descent below it. For a single font that is just
+ * its height, so nothing changes for sketches that never use a chain. */
+static void chain_metrics(const LB_Font *f, uint8_t *ascent, uint8_t *height)
+{
+  uint8_t a = 0, d = 0;
+  for (uint8_t i = 0; f && i < LB_FONT_CHAIN_MAX; f = f->fallback, i++)
+  {
+    const uint8_t fa = font_ascent(f);
+    const uint8_t fd = (uint8_t)(f->height > fa ? f->height - fa : 0);
+    if (fa > a) a = fa;
+    if (fd > d) d = fd;
+  }
+  *ascent = a;
+  *height = (uint8_t)(a + d);
+}
+
 int16_t LB_Canvas::fontHeight() const
 {
-  return (int16_t)(_font ? _font->height * _textSize : 0);
+  if (!_font) return 0;
+  uint8_t a, h;
+  chain_metrics(_font, &a, &h);
+  return (int16_t)(h * _textSize);
 }
 
 /*
  * Minimal UTF-8 decoder: returns the codepoint and advances the pointer.
  *
- * It is here in v1 even though v1 ships only ASCII fonts (D5). Accepting UTF-8
- * from day one is what makes adding Chinese later additive instead of a
- * breaking change - a sketch that passes a UTF-8 string keeps working, it just
- * starts rendering real glyphs instead of placeholder boxes.
+ * It was here from v1, before any CJK font shipped (D5), so that adding
+ * Chinese would be additive instead of a breaking change - a sketch that
+ * passed a UTF-8 string kept working, and now renders real glyphs instead of
+ * placeholder boxes.
  *
  * Malformed input yields 0xFFFD and consumes one byte, so a bad string can
  * never spin forever.
@@ -521,10 +583,15 @@ static uint32_t utf8_next(const char **s)
 int16_t LB_Canvas::textWidth(const char *str) const
 {
   if (!str || !_font) return 0;
-  int16_t n = 0;
+  int32_t w = 0;
   const char *p = str;
-  while (*p) { utf8_next(&p); n++; }
-  return (int16_t)(n * _font->width * _textSize);
+  while (*p)
+  {
+    const uint8_t *g;
+    const LB_Font *f = chain_find(_font, utf8_next(&p), &g);
+    w += f ? f->width : _font->width;   /* missing: the placeholder box */
+  }
+  return (int16_t)(w * _textSize);
 }
 
 int16_t LB_Canvas::drawString(const char *str, int16_t x, int16_t y)
@@ -533,20 +600,40 @@ int16_t LB_Canvas::drawString(const char *str, int16_t x, int16_t y)
 
   const uint32_t fg = resolve(_textFg);
   const uint32_t bg = resolve(_textBg);
-  const uint8_t gw = _font->width, gh = _font->height, bpr = _font->bytesPerRow;
   const uint8_t s = _textSize;
-  const uint16_t glyphBytes = (uint16_t)gh * bpr;
+
+  /* Every glyph sits on one baseline, lineAscent rows below y, whichever font
+   * in the chain it came from. */
+  uint8_t lineAscent, lineHeight;
+  chain_metrics(_font, &lineAscent, &lineHeight);
 
   const char *p = str;
   while (*p)
   {
     const uint32_t cp = utf8_next(&p);
 
-    /* A codepoint this font does not have draws a hollow box. Silently skipping
-     * it would make a missing font look like a missing string, which is a much
-     * harder bug to report. */
-    const bool have = (cp >= _font->first && cp <= _font->last);
-    const uint8_t *g = have ? _font->data + (size_t)(cp - _font->first) * glyphBytes : nullptr;
+    /* A codepoint no font in the chain has draws a hollow box in the first
+     * font's cell. Silently skipping it would make a missing font look like a
+     * missing string, which is a much harder bug to report. */
+    const uint8_t *g;
+    const LB_Font *f = chain_find(_font, cp, &g);
+    const bool have = (f != nullptr);
+    if (!have) f = _font;
+
+    const uint8_t gw = f->width, gh = f->height, bpr = f->bytesPerRow;
+    const uint8_t top = (uint8_t)(lineAscent - font_ascent(f));   /* rows */
+
+    /* An opaque background has to cover the whole line, or a short glyph next
+     * to a tall one leaves stale pixels above or below it. Only happens in a
+     * chain whose fonts differ in height; a single font has nothing to fill. */
+    if (_textBgOpaque)
+    {
+      for (int16_t r = 0; r < (int16_t)top * s; r++)
+        span(x, (int16_t)(y + r), (int16_t)(gw * s), bg);
+      for (int16_t r = (int16_t)((top + gh) * s); r < (int16_t)lineHeight * s; r++)
+        span(x, (int16_t)(y + r), (int16_t)(gw * s), bg);
+    }
+    const int16_t gy = (int16_t)(y + top * s);
 
     for (uint8_t row = 0; row < gh; row++)
     {
@@ -572,7 +659,7 @@ int16_t LB_Canvas::drawString(const char *str, int16_t x, int16_t y)
           const int16_t x0 = (int16_t)(x + runStart * s);
           const int16_t w0 = (int16_t)((col - runStart) * s);
           for (uint8_t sy = 0; sy < s; sy++)
-            span(x0, (int16_t)(y + row * s + sy), w0, runColor);
+            span(x0, (int16_t)(gy + row * s + sy), w0, runColor);
           runStart = -1;
         }
         if (paint) { runStart = col; runColor = c; }
