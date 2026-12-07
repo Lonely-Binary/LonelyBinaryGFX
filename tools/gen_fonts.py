@@ -1,38 +1,61 @@
 #!/usr/bin/env python3
 """
-gen_fonts.py - turn Spleen BDF files into src/LB_Fonts.cpp.
+gen_fonts.py - turn BDF files into the font sources in src/.
 
-    python3 tools/gen_fonts.py spleen-5x8.bdf spleen-8x16.bdf
+    python3 tools/gen_fonts.py spleen-5x8.bdf spleen-8x16.bdf    -> LB_Fonts.cpp
+    python3 tools/gen_fonts.py --efont f16.bdf                    -> LB_FontCJ16.cpp
+                                                                     LB_FontKR16.cpp
+Both can be given in one run. Spleen is
+https://github.com/fcambus/spleen (2.3.0 at the time of writing); efont is
+efont-unicode-bdf 0.4.2, http://openlab.ring.gr.jp/efont/unicode/, and the file
+wanted is f16.bdf (16x16, medium, fullwidth glyphs).
 
-Same pattern as LonelyBinaryDisplay's tools/gen_panels.py: the generated file is
-never hand-edited, and re-running this after changing a source font is how it
-gets updated.
+Same pattern as LonelyBinaryDisplay's tools/gen_panels.py: the generated files
+are never hand-edited, and re-running this after changing a source font is how
+they get updated.
 
-Why Spleen: BSD 2-Clause, by Frederic Cambus. Every other obvious candidate for
-CJK later (GNU Unifont, WenQuanYi) is GPL with a font-embedding exception, and
-whether firmware counts as "a document" for that exception is a grey area we do
-not need to enter. efont, which we will use for Chinese, is BSD 3-Clause for the
-same reason.
+Why these fonts: Spleen is BSD 2-Clause and efont is BSD 3-Clause. The other
+obvious CJK bitmap fonts (GNU Unifont, WenQuanYi) are GPL with a
+font-embedding exception, and whether firmware counts as "a document" for that
+exception is a grey area we do not need to enter. See THIRD_PARTY.md.
 
-Output format: ASCII 32..126 only, one byte per row per 8 pixels of width,
-stored top row first. Deliberately trivial to render - the decoder in
-LB_Canvas.cpp is a dozen lines, and a font nobody references costs zero flash
-because the linker drops it.
+Output format (LB_Font.h): one byte per row per 8 pixels of width, top row
+first. Spleen comes out DENSE (ASCII 32..126, glyph = code - first). efont comes
+out SPARSE: a sorted uint16_t list of the codepoints present plus their glyphs
+in the same order, because efont's 16x16 set has holes - it has 17,128 of the
+20,992 CJK Unified Ideographs and 2,350 of the 11,172 Hangul syllables (the
+KS X 1001 set), and a dense table would spend most of its flash on blanks.
+
+A font nobody references costs zero flash because the linker drops it.
 """
-import sys, os, re
+import sys, os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "..", "src")
+
 
 def parse_bdf(path):
+    """Returns (cell_w, cell_h, ascent, {codepoint: [hex rows]})."""
     w = h = None
+    ascent = None
     glyphs = {}
     enc = None
     rows = None
     for line in open(path, encoding='latin-1'):
-        line = line.rstrip('\n')
+        line = line.rstrip()
         if line.startswith('FONTBOUNDINGBOX'):
             p = line.split()
             w, h = int(p[1]), int(p[2])
+        elif line.startswith('FONT_ASCENT'):
+            ascent = int(line.split()[1])
         elif line.startswith('ENCODING'):
             enc = int(line.split()[1])
+        elif line.startswith('BBX') and rows is None:
+            p = line.split()
+            # Every glyph we read must fill the whole cell, or the rows would
+            # need shifting. True of Spleen and of efont's f16.bdf.
+            if (int(p[1]), int(p[2])) != (w, h):
+                raise SystemExit(f"{path}: U+{enc:04X} has {line}, cell is {w}x{h}")
         elif line == 'BITMAP':
             rows = []
         elif line == 'ENDCHAR':
@@ -41,38 +64,26 @@ def parse_bdf(path):
             enc, rows = None, None
         elif rows is not None:
             rows.append(line.strip())
-    return w, h, glyphs
+    return w, h, ascent, glyphs
 
-def emit(path, out):
-    w, h, glyphs = parse_bdf(path)
-    bytes_per_row = (w + 7) // 8
-    name = f"LB_Font{w}x{h}"
-    data = []
-    for code in range(32, 127):
-        rows = glyphs.get(code) or ['0' * (bytes_per_row * 2)] * h
-        for r in range(h):
-            hexrow = rows[r] if r < len(rows) else '0' * (bytes_per_row * 2)
-            v = int(hexrow, 16) if hexrow else 0
-            for b in range(bytes_per_row):
-                shift = (bytes_per_row - 1 - b) * 8
-                data.append((v >> shift) & 0xFF)
-    out.write(f"\n/* {os.path.basename(path)} - Spleen {w}x{h}, "
-              f"ASCII 32..126, {len(data)} bytes */\n")
-    out.write(f"static const uint8_t {name}_data[{len(data)}] = {{\n")
-    for i in range(0, len(data), 16):
-        out.write("  " + ",".join(f"0x{b:02X}" for b in data[i:i+16]) + ",\n")
-    out.write("};\n")
-    out.write(f"const LB_Font {name} = {{ {w}, {h}, {bytes_per_row}, 32, 126, {name}_data }};\n")
-    return name, w, h, len(data)
 
-if len(sys.argv) < 2:
-    sys.exit(__doc__.strip())
+def glyph_bytes(rows, h, bytes_per_row):
+    out = []
+    for r in range(h):
+        hexrow = rows[r] if r < len(rows) else ''
+        v = int(hexrow, 16) if hexrow else 0
+        for b in range(bytes_per_row):
+            out.append((v >> ((bytes_per_row - 1 - b) * 8)) & 0xFF)
+    return out
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "src", "LB_Fonts.cpp")
-made = []
-with open(OUT, "w") as f:
-    f.write("""/*
+
+def hexbytes(bs):
+    return ",".join(f"0x{b:02X}" for b in bs)
+
+
+# ───────────────────────────── Spleen (dense) ──────────────────────────────
+
+SPLEEN_HEADER = """/*
  * LB_Fonts.cpp - GENERATED by tools/gen_fonts.py. Do not edit by hand.
  *
  * Fonts are Spleen by Frederic Cambus, BSD 2-Clause:
@@ -83,12 +94,161 @@ with open(OUT, "w") as f:
  *   this list of conditions are retained. See THIRD_PARTY.md.
  *
  * A font nobody calls setFont() with costs zero flash - the linker drops it -
- * so this catalogue can grow without every sketch paying for it.
+ * so this catalogue can grow without every sketch paying for it. That includes
+ * the CJK chains at the bottom: they point at the efont glyph sets, and the
+ * glyphs are linked only if a sketch names one of the chains.
  */
 #include "LB_Font.h"
-""")
-    for p in sys.argv[1:]:
-        made.append(emit(p, f))
-for n, w, h, sz in made:
-    print(f"  {n:16s} {w}x{h}  {sz} bytes")
-print(f"wrote {os.path.normpath(OUT)}")
+"""
+
+# The 8x16 Latin font with a CJK set behind it. Each is a copy of LB_Font8x16
+# (it shares the glyph array) whose fallback points at the 16x16 glyphs.
+CHAINS = [
+    ("LB_Font8x16_CJ",  "LB_FontCJ16",  "Latin, then Chinese and Japanese"),
+    ("LB_Font8x16_KR",  "LB_FontKR16",  "Latin, then Korean"),
+    ("LB_Font8x16_CJK", "LB_FontCJK16", "Latin, then Chinese and Japanese, then Korean"),
+]
+
+
+def emit_spleen(path, out):
+    w, h, ascent, glyphs = parse_bdf(path)
+    bpr = (w + 7) // 8
+    name = f"LB_Font{w}x{h}"
+    data = []
+    blank = ['0' * (bpr * 2)] * h
+    for code in range(32, 127):
+        data += glyph_bytes(glyphs.get(code) or blank, h, bpr)
+    out.write(f"\n/* {os.path.basename(path)} - Spleen {w}x{h}, "
+              f"ASCII 32..126, {len(data)} bytes */\n")
+    out.write(f"static const uint8_t {name}_data[{len(data)}] = {{\n")
+    for i in range(0, len(data), 16):
+        out.write("  " + hexbytes(data[i:i+16]) + ",\n")
+    out.write("};\n")
+    out.write(f"const LB_Font {name} = "
+              f"{{ {w}, {h}, {bpr}, 32, 126, {name}_data, {ascent}, 0, nullptr, nullptr }};\n")
+    if name == "LB_Font8x16":
+        out.write("\n/* CJK chains (see LB_Font.h). 20 bytes each; the glyphs they point at\n"
+                  " * are linked only when a sketch uses the chain. */\n")
+        for chain, fb, what in CHAINS:
+            out.write(f"const LB_Font {chain} = "
+                      f"{{ {w}, {h}, {bpr}, 32, 126, {name}_data, {ascent}, 0, nullptr, &{fb} }};"
+                      f"  /* {what} */\n")
+    return name, w, h, len(data)
+
+
+# ───────────────────────────── efont (sparse) ──────────────────────────────
+
+# What goes in each glyph set. Codepoints efont does not have are skipped (they
+# draw the placeholder box, like any missing glyph).
+CJ_RANGES = [
+    (0x00B7, 0x00B7, "middle dot"),
+    (0x2010, 0x203F, "general punctuation: dashes, curly quotes, ellipsis, reference mark"),
+    (0x3000, 0x303F, "CJK symbols and punctuation"),
+    (0x3040, 0x309F, "Hiragana"),
+    (0x30A0, 0x30FF, "Katakana"),
+    (0x4E00, 0x9FFF, "CJK Unified Ideographs (Chinese hanzi, Japanese kanji)"),
+    (0xFF00, 0xFFEF, "halfwidth and fullwidth forms"),
+]
+KR_RANGES = [
+    (0x3130, 0x318F, "Hangul compatibility jamo"),
+    (0xAC00, 0xD7A3, "Hangul syllables"),
+]
+
+# efont's BDF puts its baseline 2 rows above the cell bottom, which is right for
+# its own Latin glyphs but not for ideographs: those fill the cell (rows 1-14 of
+# 16), and the ideographic em box is meant to run from the Latin descender to
+# the ascender. Spleen 8x16 has ascent 12, descent 4, so giving the CJK sets the
+# same ascent makes the two share one 16-pixel line exactly - same top, same
+# baseline, same height - instead of a CJK glyph sticking up 2 pixels.
+CJK_ASCENT = 12
+
+CJK_HEADER = """/*
+ * {fname} - GENERATED by tools/gen_fonts.py. Do not edit by hand.
+ *
+ * {what}
+ * 16x16 glyphs from efont-unicode-bdf 0.4.2 (f16.bdf), unmodified.
+ *
+ *   (c) Copyright 2000-2001 /efont/ The Electronic Font Open Laboratory.
+ *   All rights reserved. BSD 3-Clause; the full licence, and the notices of
+ *   the fonts efont was built from, are in THIRD_PARTY.md.
+ *
+ * {count} glyphs, {nbytes} bytes of glyph data + {ncodes} bytes of index.
+ * Linked only if a sketch references a font that uses it.
+ */
+#include "LB_Font.h"
+"""
+
+
+def emit_cjk(glyphs, w, h, ranges, name, fname, what, extra=None):
+    bpr = (w + 7) // 8
+    codes = sorted(c for a, b, _ in ranges for c in range(a, b + 1) if c in glyphs)
+    path = os.path.join(SRC, fname)
+    with open(path, "w") as out:
+        out.write(CJK_HEADER.format(fname=fname, what=what, count=len(codes),
+                                    nbytes=len(codes) * h * bpr, ncodes=len(codes) * 2))
+        out.write("\n/* Ranges:\n")
+        for a, b, desc in ranges:
+            n = sum(1 for c in codes if a <= c <= b)
+            out.write(f" *   U+{a:04X}-{b:04X}  {n:5d} of {b - a + 1:5d}  {desc}\n")
+        out.write(" */\n")
+        out.write(f"static const uint16_t {name}_codes[{len(codes)}] = {{\n")
+        for i in range(0, len(codes), 12):
+            out.write("  " + ",".join(f"0x{c:04X}" for c in codes[i:i+12]) + ",\n")
+        out.write("};\n\n")
+        out.write(f"/* {h * bpr} bytes per glyph, one glyph per line, same order as the codes. */\n")
+        out.write(f"static const uint8_t {name}_data[{len(codes) * h * bpr}] = {{\n")
+        for c in codes:
+            out.write(hexbytes(glyph_bytes(glyphs[c], h, bpr)) + ",\n")
+        out.write("};\n\n")
+        fields = (f"{w}, {h}, {bpr}, 0x{codes[0]:04X}, 0x{codes[-1]:04X}, {name}_data, "
+                  f"{CJK_ASCENT}, {len(codes)}, {name}_codes")
+        out.write(f"const LB_Font {name} = {{ {fields}, nullptr }};\n")
+        if extra:
+            ename, efb, ewhat = extra
+            out.write(f"\n/* {ewhat} */\n")
+            out.write(f"const LB_Font {ename} = {{ {fields}, &{efb} }};\n")
+    return name, w, h, len(codes), len(codes) * (h * bpr + 2), path
+
+
+def emit_efont(path):
+    w, h, _, glyphs = parse_bdf(path)
+    if (w, h) != (16, 16):
+        raise SystemExit(f"{path}: expected efont f16.bdf (16x16), got {w}x{h}")
+    return [
+        emit_cjk(glyphs, w, h, CJ_RANGES, "LB_FontCJ16", "LB_FontCJ16.cpp",
+                 "Chinese and Japanese: ideographs, kana, CJK and fullwidth punctuation.",
+                 extra=("LB_FontCJK16", "LB_FontKR16",
+                        "The same glyphs, then Korean. Used by LB_Font8x16_CJK.")),
+        emit_cjk(glyphs, w, h, KR_RANGES, "LB_FontKR16", "LB_FontKR16.cpp",
+                 "Korean: Hangul syllables (the 2,350 of KS X 1001) and compatibility jamo."),
+    ]
+
+
+# ─────────────────────────────────── main ──────────────────────────────────
+
+args = sys.argv[1:]
+efont = None
+if "--efont" in args:
+    i = args.index("--efont")
+    if i + 1 >= len(args):
+        sys.exit("--efont needs the path to efont's f16.bdf")
+    efont = args[i + 1]
+    del args[i:i + 2]
+if not args and not efont:
+    sys.exit(__doc__.strip())
+
+if args:
+    out_path = os.path.join(SRC, "LB_Fonts.cpp")
+    made = []
+    with open(out_path, "w") as f:
+        f.write(SPLEEN_HEADER)
+        for p in args:
+            made.append(emit_spleen(p, f))
+    for n, w, h, sz in made:
+        print(f"  {n:16s} {w}x{h}  {sz} bytes")
+    print(f"wrote {os.path.normpath(out_path)}")
+
+if efont:
+    for n, w, h, count, sz, p in emit_efont(efont):
+        print(f"  {n:16s} {w}x{h}  {count} glyphs, {sz} bytes")
+        print(f"wrote {os.path.normpath(p)}")

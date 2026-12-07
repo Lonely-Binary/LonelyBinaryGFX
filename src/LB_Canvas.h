@@ -80,6 +80,10 @@ public:
                     int16_t x2, int16_t y2, lb_color_t color);
 
   /* ── text ────────────────────────────────────────────────────────────── */
+
+  /* For Chinese, Japanese or Korean pass LB_Font8x16_CJ, _KR or _CJK: the 8x16
+   * Latin font with a 16x16 CJK set behind it (LB_Font.h has the flash cost of
+   * each). Only the fonts a sketch names are linked. */
   void setFont(const LB_Font *font);
   const LB_Font *font() const { return _font; }
 
@@ -91,12 +95,14 @@ public:
   /* Integer scaling only. A bitmap font at 2.5x looks like a mistake. */
   void setTextSize(uint8_t scale);
 
-  /* UTF-8 in, always - even though v1 ships no CJK font. A font without a glyph
-   * draws a placeholder box, so adding Chinese later is additive rather than a
-   * breaking change (D5). Returns the x the cursor advanced to. */
+  /* UTF-8 in, always. Each character comes from the first font in the chain
+   * that has it (LB_Font::fallback), all on one baseline; a character none of
+   * them has draws a placeholder box. Returns the x the cursor advanced to. */
   int16_t drawString(const char *str, int16_t x, int16_t y);
 
-  /* Measure before you place. Never nudge an x coordinate until it looks right. */
+  /* Measure before you place. Never nudge an x coordinate until it looks right.
+   * Mixed text measures per character: 8 for ASCII, 16 for CJK in the 8x16
+   * chains. fontHeight() is the line the whole chain shares. */
   int16_t textWidth(const char *str) const;
   int16_t fontHeight() const;
 
