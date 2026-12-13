@@ -514,11 +514,13 @@ operations:
     py: draw_jpg
     args: [data, len, x, y, scale = 1.0]
     note: >
-      Baseline JPEG only. TJpgDec (ChaN) is vendored — the same decoder
-      LovyanGFX uses, a single self-contained C file designed for embedding.
-      Progressive JPEGs fail silently and produce a blank area; the asset tool
+      Baseline JPEG only. JPEGDEC (Larry Bank) is vendored; on the ESP32-S3 it
+      uses the chip's SIMD instructions, and on a full-colour framebuffer each
+      decoded block is copied in row by row rather than pixel by pixel.
+      A progressive JPEG returns false and draws nothing; the asset tool
       checks the SOF marker on every conversion.
-      Measured cost on VGA: 59 ms for a full 320x240 screen, about 3.5 frames.
+      Measured cost on a 128x64 HUB75 wall: under 4 ms a frame (TJpgDec, which
+      this replaced in 0.2.0, took 19 ms).
 
   # ── palette (paletted canvases only) ───────────────────────────────────────
   - cpp: setPaletteColor

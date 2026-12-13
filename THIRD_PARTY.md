@@ -5,28 +5,39 @@ products. Nothing is GPL, and nothing carries a competitor's copyright — which
 was one of the reasons for writing this library rather than adopting an existing
 engine. Retain these notices when redistributing.
 
-## TJpgDec — `src/tjpgd/`
+## JPEGDEC — `src/jpegdec/`
 
-Baseline JPEG decoder, R0.03 (2021), by ChaN.
+Baseline JPEG decoder, **1.8.5**, by Larry Bank (BitBank Software). Apache
+License 2.0; the full licence text is in `src/jpegdec/LICENSE.txt`.
 
-`tjpgd.c` and `tjpgd.h` are vendored **unmodified**. `tjpgdcnf.h` — the
-configuration header the author intends you to edit — has two values changed:
-`JD_FORMAT` 0 → 1 (RGB565 output, which every panel here wants) and
-`JD_FASTDECODE` 0 → 1 (the 32-bit code path; 0 is the 8/16-bit setting).
-The header records both changes and why.
-
-> Copyright (C) 2021, ChaN, all right reserved.
+> Copyright 2020 BitBank Software, Inc.  All rights reserved.
 >
-> * The TJpgDec module is a free software and there is NO WARRANTY.
-> * No restriction on use. You can use, modify and redistribute it for
->   personal, non-profit or commercial products UNDER YOUR RESPONSIBILITY.
-> * Redistributions of source code must retain the above copyright notice.
+> Licensed under the Apache License, Version 2.0 (the "License"); you may not
+> use this file except in compliance with the License. You may obtain a copy
+> of the License at <http://www.apache.org/licenses/LICENSE-2.0>. Unless
+> required by applicable law or agreed to in writing, software distributed
+> under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+> CONDITIONS OF ANY KIND, either express or implied.
 
-Source: <http://elm-chan.org/fsw/tjpgd/>
+Source: <https://github.com/bitbank2/JPEGDEC>
 
-Baseline JPEG only. A progressive JPEG fails **silently** and leaves a blank
-area, which is why the asset tooling checks the SOF marker (0xC0 baseline,
-0xC2 progressive) on every conversion.
+Vendored files: `JPEGDEC.h`, `jpeg.inl` and the ESP32-S3 SIMD routines
+`s3_simd_420.S`, `s3_simd_444.S`, `s3_simd_dequant.S`. The Arduino wrapper
+(`JPEGDEC.cpp`, file and display helpers) is **not** included.
+
+**Modified** (as the Apache licence asks us to say): the four global symbols
+`s3_ycbcr_convert_444`, `s3_ycbcr_convert_420`, `s3_dequant` and `i16_Consts`
+are renamed with an `lb_` prefix, in `jpeg.inl` and the three `.S` files.
+Nothing else is changed. The rename, plus compiling `jpeg.inl` inside
+`lb_jpegdec.cpp` where all its functions are `static`, lets a sketch install
+the JPEGDEC library itself next to this one without a duplicate symbol.
+`lb_jpegdec.cpp` / `lb_jpegdec.h` are ours.
+
+Replaced TJpgDec (ChaN) in 0.2.0: on the ESP32-S3 JPEGDEC is several times
+faster - a 128x64 frame went from 19 ms to under 4 ms. Baseline JPEG only.
+JPEGDEC would "succeed" on a progressive file while drawing only its first
+scan, so `lb_jpegdec.cpp` checks the SOF marker and refuses it, which keeps
+`drawJpg`'s promise: baseline draws, anything else returns false.
 
 ## Spleen — `src/LB_Fonts.cpp`
 
