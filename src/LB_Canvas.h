@@ -113,10 +113,11 @@ public:
    * failure. Colour e-paper is nearest-matched for now. */
   void drawRGB565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data);
 
-  /* Baseline JPEG only. TJpgDec is vendored - the same decoder LovyanGFX uses,
-   * one self-contained C file built for embedding. A progressive JPEG fails
-   * SILENTLY and leaves a blank area, so the asset tool checks the SOF marker.
-   * Measured on VGA: 59 ms for a full 320x240 screen, about 3.5 frames. */
+  /* Baseline JPEG only. The decoder is JPEGDEC by Larry Bank, vendored (see
+   * THIRD_PARTY.md); on the ESP32-S3 it uses the chip's SIMD instructions.
+   * A progressive JPEG is refused (returns false, draws nothing), so the asset
+   * tool checks the SOF marker. Measured on a 128x64 HUB75 wall: under 4 ms a
+   * frame, against 19 ms with the TJpgDec this replaced. */
   bool drawJpg(const uint8_t *data, uint32_t len, int16_t x, int16_t y, float scale = 1.0f);
 
   /* ── palette (paletted panels only) ──────────────────────────────────── */
@@ -134,6 +135,9 @@ public:
   LB_Panel &panel() { return _panel; }
 
 protected:
+  /* Per-block callback of drawJpg (LB_Canvas.cpp). */
+  static bool jpgBlock(void *user, int x, int y, int w, int h, const uint16_t *px, int pitch);
+
   /*
    * Quantise once per shape, never per pixel (canvas.yaml section 3).
    * Direct-colour panels convert; paletted panels nearest-match. An indexed

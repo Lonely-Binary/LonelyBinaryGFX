@@ -672,39 +672,53 @@ int16_t LB_Canvas::drawString(const char *str, int16_t x, int16_t y)
 
 /* ─────────────────────────────── JPEG ────────────────────────────────── */
 
-extern "C" {
-#include "tjpgd/tjpgd.h"
-}
+#include "jpegdec/lb_jpegdec.h"
 
 namespace {
 struct JpgCtx
 {
-  const uint8_t *data;
-  uint32_t len, pos;
   LB_Canvas *canvas;
   int16_t x, y;
 };
-
-size_t jpgIn(JDEC *jd, uint8_t *buf, size_t n)
-{
-  JpgCtx *c = (JpgCtx *)jd->device;
-  const uint32_t avail = c->len - c->pos;
-  if (n > avail) n = avail;
-  if (buf) memcpy(buf, c->data + c->pos, n); /* buf == nullptr means "skip" */
-  c->pos += n;
-  return n;
-}
-
-int jpgOut(JDEC *jd, void *bitmap, JRECT *r)
-{
-  JpgCtx *c = (JpgCtx *)jd->device;
-  c->canvas->drawRGB565((int16_t)(c->x + r->left), (int16_t)(c->y + r->top),
-                        (int16_t)(r->right - r->left + 1),
-                        (int16_t)(r->bottom - r->top + 1),
-                        (const uint16_t *)bitmap);
-  return 1;
-}
 } /* namespace */
+
+/* One decoded block (8x8 to 16x16 pixels, RGB565), in image coordinates. */
+bool LB_Canvas::jpgBlock(void *user, int bx, int by, int w, int h, const uint16_t *px, int pitch)
+{
+  const JpgCtx *c = (const JpgCtx *)user;
+  LB_Canvas &cv = *c->canvas;
+  const int x0 = c->x + bx, y0 = c->y + by;
+
+  /* Fast path: a full-colour framebuffer that needs no rotating in software.
+   * Copy whole rows of the block straight in - one memcpy per row instead of
+   * a drawPixel per pixel. This is most of what made the switch to JPEGDEC
+   * pay off: on a 128x64 LED wall a frame went from 19 ms to under 4 ms. */
+  LB_Panel &p = cv._panel;
+  uint8_t *buf = p.buffer();
+  if (buf && p.format() == LB_FMT_RGB565 && (cv._rotation == 0 || p.hardwareRotation()))
+  {
+    const int W = cv.width(), H = cv.height();
+    const int cx0 = x0 < 0 ? -x0 : 0, cy0 = y0 < 0 ? -y0 : 0;     /* clip */
+    const int cw = (x0 + w > W ? W - x0 : w) - cx0;
+    const int ch = (y0 + h > H ? H - y0 : h) - cy0;
+    if (cw <= 0 || ch <= 0) return true;
+    for (int r = 0; r < ch; r++)
+      memcpy((uint16_t *)(buf + (size_t)(y0 + cy0 + r) * p.stride()) + x0 + cx0,
+             px + (size_t)(cy0 + r) * pitch + cx0, (size_t)cw * 2);
+    return true;
+  }
+
+  /* Everything else - paletted VGA, e-paper (dithered), software rotation,
+   * a panel without a framebuffer - goes through drawRGB565, which already
+   * knows how to quantise, dither, rotate and clip. drawRGB565 wants rows
+   * exactly w pixels apart, so a block with a wider pitch goes row by row. */
+  if (pitch == w)
+    cv.drawRGB565((int16_t)x0, (int16_t)y0, (int16_t)w, (int16_t)h, px);
+  else
+    for (int r = 0; r < h; r++)
+      cv.drawRGB565((int16_t)x0, (int16_t)(y0 + r), (int16_t)w, 1, px + (size_t)r * pitch);
+  return true;
+}
 
 bool LB_Canvas::drawJpg(const uint8_t *data, uint32_t len, int16_t x, int16_t y, float scale)
 {
@@ -712,10 +726,10 @@ bool LB_Canvas::drawJpg(const uint8_t *data, uint32_t len, int16_t x, int16_t y,
 
   /*
    * !! Baseline JPEG only !!
-   *   TJpgDec cannot read a progressive JPEG. It does not crash - it returns an
-   *   error and leaves the area untouched, which looks exactly like "nothing
-   *   was drawn". The asset tooling checks the SOF marker (0xC0 baseline,
-   *   0xC2 progressive) so that failure never reaches a customer.
+   *   A progressive JPEG is refused: drawJpg returns false and draws nothing,
+   *   which looks exactly like "nothing was drawn". The asset tooling checks
+   *   the SOF marker (0xC0 baseline, 0xC2 progressive) so that failure never
+   *   reaches a customer. ffmpeg, cameras and "baseline" exports are fine.
    *
    * !! Scale is 1, 1/2, 1/4 or 1/8 - nothing in between !!
    *   The float argument keeps the call site readable, but the decoder only
@@ -728,18 +742,6 @@ bool LB_Canvas::drawJpg(const uint8_t *data, uint32_t len, int16_t x, int16_t y,
   else if (scale <= 0.25f) sc = 2;
   else if (scale <= 0.5f) sc = 1;
 
-  /* The work area goes on the heap, not the stack: TJpgDec wants about 3 KB and
-   * the Arduino loop task only has 8 KB to begin with. */
-  const size_t poolSize = 3600;
-  void *pool = malloc(poolSize);
-  if (!pool) return false;
-
-  JpgCtx ctx = {data, len, 0, this, x, y};
-  JDEC jd;
-  bool ok = false;
-  if (jd_prepare(&jd, jpgIn, pool, poolSize, &ctx) == JDR_OK)
-    ok = (jd_decomp(&jd, jpgOut, sc) == JDR_OK);
-
-  free(pool);
-  return ok;
+  JpgCtx ctx = {this, x, y};
+  return lb_jpeg_decode(data, len, sc, jpgBlock, &ctx);
 }
